@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Répéter un script face caméra, un passage à la fois (outil séparé de Reader)."""
+
+import argparse
+import curses
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+
+from saved_texts import clipboard_text
+from speech import stop_process
+
+
+def split_script(text, sentences=1, max_words=13):
+    text = text.strip()
+    if not text:
+        raise ValueError('Le script est vide.')
+    # Les paragraphes restent des limites naturelles ; aucune phrase n’est perdue.
+    chunks = []
+    for paragraph in re.split(r'\n\s*\n', text):
+        parts = re.split(r'(?<=[.!?…])\s+(?=[«"“\w])', paragraph.strip())
+        for start in range(0, len(parts), sentences):
+            chunk = ' '.join(parts[start:start + sentences]).strip()
+            if chunk:
+                words = chunk.split()
+                while words:
+                    end = min(max_words, len(words))
+                    if len(words) > max_words:
+                        # Une pause proche de la limite évite les fragments trop courts.
+                        pauses = [i + 1 for i, word in enumerate(words[:end])
+                                  if i + 1 >= max(1, max_words // 2)
+                                  and re.search(r'[,;:!?….][»”"\')\]]*$', word)]
+                        if pauses:
+                            end = pauses[-1]
+                    chunks.append(' '.join(words[:end]))
+                    words = words[end:]
+    return chunks
+
+
+class Audio:
+    """Préparation asynchrone et cache audio pour les répétitions de la séance."""
+    def __init__(self, chunks, model, url):
+        self.chunks, self.model, self.url = chunks, model, url
+        self.temporary = tempfile.TemporaryDirectory(prefix='repetiteur-')
+        self.folder = Path(self.temporary.name)
+        self.generator = self.player = self.errors = None
+        self.index = None
+        self.status = 'Prêt'
+        self.error = ''
+
+    def stop(self):
+        stop_process(self.player)
+        stop_process(self.generator)
+        self.player = self.generator = None
+        if self.errors:
+            self.errors.close()
+            self.errors = None
+
+    def play(self, index):
+        self.stop()
+        self.index, self.error = index, ''
+        output = self.folder / f'{index}.wav'
+        self.errors = (self.folder / 'error.log').open('wb')
+        if output.exists():
+            self.start_player(output)
+            return
+        job = dict(text=self.chunks[index], model=self.model, voice='default', url=self.url,
+                   output=str(self.folder / f'{index}.partial.wav'))
+        job_path = self.folder / 'job.json'
+        job_path.write_text(json.dumps(job), encoding='utf-8')
+        self.generator = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve().with_name('speech.py')), str(job_path)],
+            stdout=subprocess.DEVNULL, stderr=self.errors, start_new_session=True)
+        self.status = 'Préparation de la voix…'
+
+    def start_player(self, output):
+        if sys.platform == 'darwin' and shutil.which('afplay'):
+            command = ['afplay', str(output)]
+        elif shutil.which('ffplay'):
+            command = ['ffplay', '-nodisp', '-autoexit', '-loglevel', 'error', str(output)]
+        else:
+            raise ValueError('Lecteur audio absent : installez FFmpeg (brew install ffmpeg).')
+        self.player = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=self.errors,
+                                       start_new_session=True)
+        self.status = 'Écoute en cours…'
+
+    def check(self, process):
+        if process.returncode:
+            self.errors.flush()
+            raise ValueError((self.folder / 'error.log').read_text(errors='replace')[:1500]
+                             or 'Échec de la voix. Appuyez sur r pour réessayer.')
+
+    def poll(self):
+        if self.generator is not None and self.generator.poll() is not None:
+            self.check(self.generator)
+            self.generator = None
+            output = self.folder / f'{self.index}.wav'
+            (self.folder / f'{self.index}.partial.wav').replace(output)
+            self.start_player(output)
+        if self.player is not None and self.player.poll() is not None:
+            self.check(self.player)
+            self.player = None
+            self.status = 'À vous : regardez la caméra et dites le passage.'
+
+    def close(self):
+        self.stop()
+        self.temporary.cleanup()
+
+    def replace_chunks(self, chunks):
+        self.stop()
+        for path in self.folder.glob('*.wav'):
+            path.unlink()
+        self.chunks = chunks
+
+
+def run(screen, chunks, audio, text=None, sentences=1, max_words=13):
+    screen.keypad(True)
+    screen.timeout(100)
+    index, hidden, paused = 0, False, False
+    audio.play(index)
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass
+    while True:
+        try:
+            audio.poll()
+        except (OSError, ValueError) as error:
+            audio.error = str(error)
+            audio.stop()
+        screen.erase()
+        height, width = screen.getmaxyx()
+        def put(y, text, attr=0):
+            if 0 <= y < height:
+                try:
+                    screen.addnstr(y, 2, text, max(0, width - 4), attr)
+                except curses.error:
+                    pass
+        put(0, 'RÉPÉTITEUR · préparation face caméra', curses.A_BOLD)
+        put(2, f'Passage {index + 1}/{len(chunks)} · {max_words} mots max. · - réduire / + agrandir · {audio.model}')
+        put(3, '█' * int((index + 1) / len(chunks) * max(1, min(60, width - 4))))
+        content = 'Texte masqué · v pour le revoir' if hidden else chunks[index]
+        lines = textwrap.wrap(content, max(10, width - 6), replace_whitespace=True)
+        for offset, line in enumerate(lines[:max(0, height - 11)]):
+            put(6 + offset, line)
+        if len(lines) > max(0, height - 11):
+            put(height - 5, 'Passage trop long pour cet écran : agrandissez-le ou appuyez sur -.')
+        put(height - 4, audio.error or ('Arrêté · r pour rejouer' if paused else audio.status))
+        put(height - 2, '↑/↓/r/Espace rejouer · →/n suivant · ←/b précédent · v masquer · p arrêter · q quitter')
+        screen.refresh()
+        key = screen.getch()
+        if key in (ord('q'), 27):
+            return
+        if key in (ord('p'), ord('P')):
+            audio.stop()
+            paused = True
+        elif key in (ord('v'), ord('V')):
+            hidden = not hidden
+        elif key in (ord('-'), ord('+'), ord('=')) and text is not None:
+            new_size = max(3, min(80, max_words + (-1 if key == ord('-') else 1)))
+            if new_size != max_words:
+                # Retrouver le passage qui contient le premier mot en cours.
+                word_position = sum(len(chunk.split()) for chunk in chunks[:index])
+                max_words = new_size
+                chunks = split_script(text, sentences, max_words)
+                index, offset = 0, 0
+                for candidate, chunk in enumerate(chunks):
+                    if offset + len(chunk.split()) > word_position:
+                        index = candidate
+                        break
+                    offset += len(chunk.split())
+                audio.replace_chunks(chunks)
+                paused = False
+                audio.play(index)
+        elif key in (curses.KEY_UP, curses.KEY_DOWN, ord('r'), ord('R'), ord(' ')):
+            paused = False
+            audio.play(index)
+        elif key in (curses.KEY_RIGHT, curses.KEY_NPAGE, ord('n'), 10, 13):
+            if index < len(chunks) - 1:
+                index += 1
+                paused = False
+                audio.play(index)
+            else:
+                audio.status = 'Dernier passage : r pour répéter, q pour terminer.'
+        elif key in (curses.KEY_LEFT, curses.KEY_PPAGE, ord('b')):
+            index = max(0, index - 1)
+            paused = False
+            audio.play(index)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('file', nargs='?', type=Path, help='script texte UTF-8')
+    source.add_argument('-c', '--clipboard', action='store_true', help='lire le presse-papiers')
+    source.add_argument('--paste', action='store_true', help='coller puis terminer par Ctrl-D')
+    parser.add_argument('-s', '--sentences', type=int, default=1, help='phrases par passage (défaut : 1)')
+    parser.add_argument('-w', '--words', type=int, default=13, help='mots maximum par passage (3 à 80, défaut : 13)')
+    parser.add_argument('--model', default='phonon:40m-fr', help='modèle vocal Ollama')
+    parser.add_argument('--url', default='http://127.0.0.1:11434', help='serveur Ollama')
+    parser.add_argument('--list', action='store_true', help='afficher le découpage sans audio')
+    args = parser.parse_args(argv)
+    if args.sentences < 1:
+        parser.error('-s doit être au moins égal à 1')
+    if not 3 <= args.words <= 80:
+        parser.error('-w doit être compris entre 3 et 80')
+    audio = None
+    try:
+        if args.clipboard:
+            text = clipboard_text()
+        elif args.file:
+            text = args.file.expanduser().read_text(encoding='utf-8-sig')
+        else:
+            if sys.stdin.isatty():
+                print('Collez le script, puis Entrée et Ctrl-D sur une ligne vide.', flush=True)
+            text = sys.stdin.read()
+        chunks = split_script(text, args.sentences, args.words)
+        if args.list:
+            for index, chunk in enumerate(chunks, 1):
+                print(f'{index}/{len(chunks)} · {chunk}\n')
+            return 0
+        if not sys.stdout.isatty():
+            raise ValueError('La répétition nécessite un terminal ; --list affiche seulement les passages.')
+        if not sys.stdin.isatty():
+            # Un script peut aussi arriver par un pipe ; les commandes restent au clavier.
+            sys.stdin = open('/dev/tty', encoding='utf-8')
+            import os
+            os.dup2(sys.stdin.fileno(), 0)
+        audio = Audio(chunks, args.model, args.url)
+        curses.wrapper(run, chunks, audio, text, args.sentences, args.words)
+        return 0
+    except (OSError, ValueError, curses.error) as error:
+        print(f'repetiteur : {error}', file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if audio:
+            audio.close()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
