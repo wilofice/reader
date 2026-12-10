@@ -9,12 +9,12 @@ Une abréviation ou un point dans une citation peut nécessiter
 de réorganiser le texte en paragraphes courts : le découpage est heuristique.
 
 ```sh
-repetiteur --clipboard
-repetiteur mon-script.txt
-repetiteur --paste
-repetiteur mon-script.txt -s 3
-repetiteur mon-script.txt -w 11
-repetiteur mon-script.txt --list
+rep --clipboard
+rep mon-script.txt
+rep --paste
+rep mon-script.txt -s 3
+rep mon-script.txt -w 11
+rep mon-script.txt --list
 ```
 
 Sans argument, collez le script, puis Entrée et Ctrl-D sur une ligne vide.
@@ -45,7 +45,7 @@ Les mêmes dépendances que la voix Reader suffisent (`./install.sh --models`).
 Un exemple court est disponible :
 
 ```sh
-repetiteur /Users/galahassa/dvs/reader/EXEMPLE-REPETITEUR.txt
+rep /Users/galahassa/dvs/reader/EXEMPLE-REPETITEUR.txt
 ```
 
 Le cache audio est temporaire et supprimé à la fermeture. Le prototype reprend
@@ -53,10 +53,8 @@ au premier passage à chaque lancement et ne mesure pas votre mémorisation.
 Il attend une action clavier après chaque écoute ; utilisez un écouteur pour
 éviter que la voix de guidage soit captée par la caméra.
 
-Pour installer la commande sur un autre Mac, depuis ce dépôt :
+Pour installer `rep`, `mc` et `mcv` sur un autre Mac, depuis ce dépôt :
 
 ```sh
-chmod +x repetiteur
-mkdir -p "$HOME/.local/bin"
-ln -s "$PWD/repetiteur" "$HOME/.local/bin/repetiteur"
+./install-coach.sh
 ```

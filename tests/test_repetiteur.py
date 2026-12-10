@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-loader = importlib.machinery.SourceFileLoader('repetiteur', str(Path(__file__).resolve().parents[1] / 'repetiteur'))
+loader = importlib.machinery.SourceFileLoader('rep', str(Path(__file__).resolve().parents[1] / 'rep'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 app = importlib.util.module_from_spec(spec)
 loader.exec_module(app)

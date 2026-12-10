@@ -1,6 +1,6 @@
 # MemoCoach (`mc` et `mcv`) — mémoriser un texte par masquage progressif
 
-Deux outils indépendants à utiliser à côté de [repetiteur](file:///Users/galahassa/dvs/reader/repetiteur) :
+Deux outils indépendants à utiliser à côté de [rep](file:///Users/galahassa/dvs/reader/rep) (Répétiteur) :
 - **`mc`** : masquage progressif visuel dans le terminal.
 - **`mcv`** (MemoCoach V) : même exercice avec voix Ollama/Phonon qui lit jusqu’au mot manquant, bippe plus fort pour signaler votre tour, et peut dire le mot (`d`).
 
@@ -68,9 +68,9 @@ mc --example --list --level 3
 | `↑` / `↓`, Page préc. / suiv. | Faire défiler un texte long |
 | `q` ou Échap | Quitter |
 
-## Usage avec `repetiteur`
+## Usage avec `rep`
 
-1. Ouvrez un premier terminal (ou panneau tmux) avec `repetiteur` pour écouter le guidage dans votre écouteur.
+1. Ouvrez un premier terminal (ou panneau tmux) avec `rep` pour écouter le guidage dans votre écouteur.
 2. Ouvrez un second terminal à côté avec `mc -c` (ou `mcv -c` avec la voix) sur le même script pour vous tester par masquage progressif.
 
 ## Installation sur un autre Mac
