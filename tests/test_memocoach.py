@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-loader = importlib.machinery.SourceFileLoader('memocoach', str(Path(__file__).resolve().parents[1] / 'memocoach'))
+loader = importlib.machinery.SourceFileLoader('mc', str(Path(__file__).resolve().parents[1] / 'mc'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 app = importlib.util.module_from_spec(spec)
 loader.exec_module(app)

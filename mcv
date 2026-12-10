@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+"""Coach vocal de mémorisation : lit jusqu'au mot manquant et signale votre tour."""
+
+import argparse
+import curses
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import math
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import textwrap
+import wave
+
+from speech import stop_process
+
+
+def _load_memocoach():
+    path = Path(__file__).resolve().with_name('mc')
+    loader = importlib.machinery.SourceFileLoader('memocoach_base', str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+_base = _load_memocoach()
+METHODS = _base.METHODS
+METHOD_KEYS = _base.METHOD_KEYS
+METHOD_INFO = _base.METHOD_INFO
+split_units = _base.split_units
+parse_unit_tokens = _base.parse_unit_tokens
+build_random_orders = _base.build_random_orders
+max_level_for = _base.max_level_for
+render_units = _base.render_units
+is_french_verb = _base.is_french_verb
+load_text = _base.load_text
+
+
+def hidden_positions_for_unit(tokens, unit_idx, total_units, level, method, random_orders=None):
+    """Retourne l'ensemble des indices de tokens masqués pour une unité."""
+    if level <= 0:
+        return set()
+    word_positions = [i for i, (_, _, _, is_word) in enumerate(tokens) if is_word]
+    if method == 'verbes':
+        verb_positions = [i for i in range(len(tokens)) if is_french_verb(tokens, i)]
+        return set(verb_positions[:level])
+    if method == 'lignes':
+        return set(word_positions) if unit_idx >= max(0, total_units - level) else set()
+    if method == 'debut':
+        return set(word_positions[:level])
+    if method == 'aleatoire':
+        order = random_orders[unit_idx]
+        return set(order[:level])
+    return set(word_positions[-level:])
+
+
+def extract_voice_steps(units, level, method='fin', random_orders=None):
+    """Découpe chaque phrase en étapes (passage_visible, mot_manquant_ou_groupe)."""
+    if method == 'aleatoire' and random_orders is None:
+        random_orders = build_random_orders(units)
+    steps = []
+    for unit_idx, unit in enumerate(units):
+        tokens = parse_unit_tokens(unit)
+        hidden_set = hidden_positions_for_unit(
+            tokens, unit_idx, len(units), level, method, random_orders=random_orders
+        )
+        prompt_parts = []
+        answer_parts = []
+        for idx, (prefix, core, suffix, is_word) in enumerate(tokens):
+            token_text = prefix + core + suffix
+            if is_word and idx in hidden_set:
+                answer_parts.append(core)
+            else:
+                if answer_parts:
+                    steps.append({
+                        'unit_idx': unit_idx,
+                        'prompt': ' '.join(prompt_parts).strip(),
+                        'answer': ' '.join(answer_parts).strip(),
+                    })
+                    prompt_parts = []
+                    answer_parts = []
+                prompt_parts.append(token_text)
+        if answer_parts:
+            steps.append({
+                'unit_idx': unit_idx,
+                'prompt': ' '.join(prompt_parts).strip(),
+                'answer': ' '.join(answer_parts).strip(),
+            })
+        elif prompt_parts:
+            steps.append({
+                'unit_idx': unit_idx,
+                'prompt': ' '.join(prompt_parts).strip(),
+                'answer': '',
+            })
+    return steps
+
+
+def write_turn_cue_wav(path, duration_s=0.18, freq_hz=740.0, sample_rate=24000):
+    """Crée un bip net pour signaler que c'est à votre tour de parler."""
+    total_frames = int(duration_s * sample_rate)
+    with wave.open(str(path), 'wb') as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        frames = bytearray()
+        for i in range(total_frames):
+            t = i / sample_rate
+            env = math.sin(math.pi * i / max(1, total_frames - 1))
+            sample = int(28000 * env * math.sin(2.0 * math.pi * freq_hz * t))
+            frames.extend(struct.pack('<h', sample))
+        wf.writeframes(bytes(frames))
+
+
+PHONON_FR_VOICES = (
+    'default', 'Coralie', 'Hélène', 'Lilou', 'Maëlys',
+    'Ninon', 'Noémie', 'Orianne', 'Solène', 'Tiphaine',
+)
+
+
+class VoiceAudio:
+    """Synthèse vocale asynchrone et signal de tour pour memocoach-voix."""
+
+    def __init__(self, model='phonon:40m-fr', voice='default', rate=0.88, url='http://127.0.0.1:11434'):
+        self.model = model
+        self.voice = voice
+        self.rate = rate
+        self.url = url
+        self.temporary = tempfile.TemporaryDirectory(prefix='memocoach-voix-')
+        self.folder = Path(self.temporary.name)
+        self.cue_path = self.folder / 'cue.wav'
+        write_turn_cue_wav(self.cue_path)
+        self.generator = None
+        self.player = None
+        self.errors = None
+        self.pending_output = None
+        self.play_cue_after = False
+        self.waiting_turn = False
+        self.status = 'Prêt'
+        self.error = ''
+
+    def stop(self):
+        stop_process(self.player)
+        stop_process(self.generator)
+        self.player = self.generator = None
+        self.pending_output = None
+        self.play_cue_after = False
+        if self.errors:
+            self.errors.close()
+            self.errors = None
+
+    def _cache_path(self, text):
+        digest = hashlib.sha1(f'{self.model}\0{self.voice}\0{text}'.encode('utf-8')).hexdigest()[:16]
+        return self.folder / f'{digest}.wav'
+
+    def speak(self, text, cue_after=False, label='Écoute…'):
+        self.stop()
+        self.error = ''
+        self.waiting_turn = False
+        self.play_cue_after = cue_after
+        if not text:
+            if cue_after:
+                self._start_player(self.cue_path, status='À vous : dites le mot manquant…', rate=1.0)
+                self.play_cue_after = False
+                self.waiting_turn = True
+            else:
+                self.status = 'Prêt'
+            return
+        output = self._cache_path(text)
+        self.errors = (self.folder / 'error.log').open('wb')
+        if output.exists():
+            self._start_player(output, status=label)
+            return
+        self.pending_output = output
+        partial = self.folder / f'{output.stem}.partial.wav'
+        job = dict(text=text, model=self.model, voice=self.voice, url=self.url, output=str(partial))
+        job_path = self.folder / 'job.json'
+        job_path.write_text(json.dumps(job), encoding='utf-8')
+        self.generator = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve().with_name('speech.py')), str(job_path)],
+            stdout=subprocess.DEVNULL, stderr=self.errors, start_new_session=True
+        )
+        self.status = 'Préparation de la voix…'
+
+    def _start_player(self, wav_path, status='Écoute…', rate=None):
+        play_rate = self.rate if rate is None else rate
+        if sys.platform == 'darwin' and shutil.which('afplay'):
+            command = ['afplay', '-r', f'{play_rate:.2f}', '-q', '1', str(wav_path)]
+        elif shutil.which('ffplay'):
+            if abs(play_rate - 1.0) > 0.01:
+                command = ['ffplay', '-nodisp', '-autoexit', '-loglevel', 'error', '-af', f'atempo={play_rate:.2f}', str(wav_path)]
+            else:
+                command = ['ffplay', '-nodisp', '-autoexit', '-loglevel', 'error', str(wav_path)]
+        else:
+            raise ValueError('Lecteur audio absent : installez FFmpeg (brew install ffmpeg).')
+        if self.errors is None:
+            self.errors = (self.folder / 'error.log').open('wb')
+        self.player = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=self.errors, start_new_session=True
+        )
+        self.status = status
+
+    def _check(self, process):
+        if process.returncode:
+            if self.errors:
+                self.errors.flush()
+            raise ValueError(
+                (self.folder / 'error.log').read_text(errors='replace')[:1500]
+                or 'Échec de la voix. Appuyez sur r pour réessayer.'
+            )
+
+    def poll(self):
+        if self.generator is not None and self.generator.poll() is not None:
+            self._check(self.generator)
+            self.generator = None
+            partial = self.folder / f'{self.pending_output.stem}.partial.wav'
+            partial.replace(self.pending_output)
+            self._start_player(self.pending_output, status='Lecture avant le mot manquant…')
+        if self.player is not None and self.player.poll() is not None:
+            self._check(self.player)
+            self.player = None
+            if self.play_cue_after:
+                self.play_cue_after = False
+                self.waiting_turn = True
+                self._start_player(self.cue_path, status='À vous : dites le mot manquant !', rate=1.0)
+            elif self.waiting_turn:
+                self.status = 'À vous : [Espace/Entrée] suivant · [d] dire le mot · [r] réécouter'
+            else:
+                self.status = 'Fin du passage · [Espace/Entrée] suivant · [r] réécouter'
+
+    def close(self):
+        self.stop()
+        self.temporary.cleanup()
+
+
+def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, initials=False, seed=42):
+    """Boucle interactive curses avec guidage vocal au mot manquant."""
+    screen.keypad(True)
+    screen.timeout(100)
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass
+
+    units = split_units(text, by_sentence=by_sentence)
+    random_orders = build_random_orders(units, seed=seed)
+    peek = False
+    scroll = 0
+    step_idx = 0
+
+    def rebuild_steps(reset_index=True):
+        nonlocal step_idx
+        steps = extract_voice_steps(units, level, method=method, random_orders=random_orders)
+        if reset_index:
+            step_idx = 0
+        else:
+            step_idx = max(0, min(len(steps) - 1, step_idx))
+        return steps
+
+    def play_current(steps):
+        current = steps[step_idx]
+        if current['answer']:
+            audio.speak(current['prompt'], cue_after=True, label='Lecture avant le mot manquant…')
+        else:
+            audio.speak(current['prompt'], cue_after=False, label='Lecture de la fin de phrase…')
+
+    max_lvl = max_level_for(units, method)
+    level = max(0, min(max_lvl, level))
+    steps = rebuild_steps(reset_index=True)
+    play_current(steps)
+
+    while True:
+        try:
+            audio.poll()
+        except (OSError, ValueError) as error:
+            audio.error = str(error)
+            audio.stop()
+
+        max_lvl = max_level_for(units, method)
+        level = max(0, min(max_lvl, level))
+        rendered, hidden_count, total_count = render_units(
+            units, level, method=method, initials=initials, peek=peek, random_orders=random_orders
+        )
+        current = steps[step_idx]
+
+        screen.erase()
+        height, width = screen.getmaxyx()
+
+        def put(y, msg, attr=0):
+            if 0 <= y < height:
+                try:
+                    screen.addnstr(y, 2, msg, max(0, width - 4), attr)
+                except curses.error:
+                    pass
+
+        label, _ = METHOD_INFO[method]
+        pct = int(round((hidden_count / total_count) * 100)) if total_count else 0
+        unit_noun = 'verbes' if method == 'verbes' else 'mots'
+        put(0, f'MEMOCOACH VOIX · {label} · {audio.model} ({audio.voice}, {audio.rate:.2f}x)', curses.A_BOLD)
+        put(
+            1,
+            f'Palier {level}/{max_lvl} ({hidden_count}/{total_count} {unit_noun}, {pct}%) · '
+            f'Étape {step_idx + 1}/{len(steps)} · Phrase {current["unit_idx"] + 1}/{len(units)}',
+        )
+        bar_len = max(1, min(60, width - 4))
+        filled = int((step_idx + 1) / max(1, len(steps)) * bar_len)
+        put(2, '█' * filled + '░' * (bar_len - filled))
+
+        body_top = 4
+        body_height = max(1, height - 9)
+        lines = []
+        for idx, rline in enumerate(rendered):
+            prefix_marker = '▶ ' if idx == current['unit_idx'] else '  '
+            wrapped = textwrap.wrap(prefix_marker + rline, max(12, width - 6), break_long_words=False)
+            lines.extend(wrapped or [prefix_marker])
+            if idx < len(rendered) - 1:
+                lines.append('')
+
+        max_scroll = max(0, len(lines) - body_height)
+        scroll = max(0, min(max_scroll, scroll))
+        for offset in range(body_height):
+            line_idx = scroll + offset
+            if line_idx >= len(lines):
+                break
+            attr = curses.A_BOLD if lines[line_idx].startswith('▶ ') else 0
+            put(body_top + offset, lines[line_idx], attr)
+
+        put(height - 4, audio.error or audio.status)
+        put(height - 2, 'Espace suivant · d dire mot · r réécouter · [/] vitesse · w voix · +/- palier · 1-6 mode · q quitter')
+        screen.refresh()
+
+        key = screen.getch()
+        if key == -1:
+            continue
+        if peek:
+            peek = False
+            if key in (ord('v'), ord('V'), ord('\t')):
+                continue
+
+        if key in (ord('q'), ord('Q'), 27):
+            return
+        if key in (ord(' '), ord('\n'), 10, 13, ord('n'), ord('N')):
+            if step_idx < len(steps) - 1:
+                step_idx += 1
+                play_current(steps)
+            else:
+                audio.status = 'Fin du texte ! r pour réécouter, 0 pour recommencer, q pour quitter.'
+        elif key in (ord('b'), ord('B')):
+            step_idx = max(0, step_idx - 1)
+            play_current(steps)
+        elif key in (ord('d'), ord('D')):
+            if current['answer']:
+                audio.speak(current['answer'], cue_after=False, label='Mot manquant…')
+            else:
+                audio.status = 'Aucun mot manquant sur cette étape.'
+        elif key in (ord('r'), ord('R')):
+            play_current(steps)
+        elif key in (ord('p'), ord('P')):
+            audio.stop()
+            audio.status = 'Audio arrêté.'
+        elif key in (ord('v'), ord('V'), ord('\t')):
+            peek = True
+        elif key in (ord('i'), ord('I')):
+            initials = not initials
+        elif key in (ord('0'),):
+            step_idx = 0
+            play_current(steps)
+        elif key in (ord('+'), ord('='), curses.KEY_RIGHT):
+            level = min(max_lvl, level + step)
+            steps = rebuild_steps(reset_index=True)
+            play_current(steps)
+        elif key in (ord('-'), ord('_'), curses.KEY_LEFT, curses.KEY_BACKSPACE, 127, 8):
+            level = max(0, level - step)
+            steps = rebuild_steps(reset_index=True)
+            play_current(steps)
+        elif key in (ord('m'), ord('M')):
+            method = METHOD_KEYS[(METHOD_KEYS.index(method) + 1) % len(METHOD_KEYS)]
+            level = min(level, max_level_for(units, method))
+            steps = rebuild_steps(reset_index=True)
+            play_current(steps)
+        elif key in (ord('1'), ord('2'), ord('3'), ord('4'), ord('5'), ord('6')):
+            method = METHOD_KEYS[key - ord('1')]
+            level = min(level, max_level_for(units, method))
+            steps = rebuild_steps(reset_index=True)
+            play_current(steps)
+        elif key in (ord('['), ord('{')):
+            audio.rate = round(max(0.5, audio.rate - 0.05), 2)
+            play_current(steps)
+        elif key in (ord(']'), ord('}')):
+            audio.rate = round(min(1.5, audio.rate + 0.05), 2)
+            play_current(steps)
+        elif key in (ord('w'), ord('W')):
+            current_idx = PHONON_FR_VOICES.index(audio.voice) if audio.voice in PHONON_FR_VOICES else -1
+            audio.voice = PHONON_FR_VOICES[(current_idx + 1) % len(PHONON_FR_VOICES)]
+            play_current(steps)
+        elif key == curses.KEY_DOWN:
+            scroll = min(max_scroll, scroll + 1)
+        elif key == curses.KEY_UP:
+            scroll = max(0, scroll - 1)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('file', nargs='?', type=Path, help='texte ou script UTF-8')
+    source.add_argument('-c', '--clipboard', action='store_true', help='lire le presse-papiers')
+    source.add_argument('--paste', action='store_true', help='coller puis terminer par Ctrl-D')
+    source.add_argument('--example', action='store_true', help='charger le texte d’exemple')
+    parser.add_argument('-m', '--method', choices=METHOD_KEYS, default='fin', help='méthode de masquage (défaut : fin)')
+    parser.add_argument('--level', type=int, default=1, help='palier initial (défaut : 1)')
+    parser.add_argument('-w', '--step', type=int, default=1, help='mots cachés par palier et par phrase (défaut : 1)')
+    parser.add_argument('--lines', action='store_true', help='découper par lignes plutôt que phrase par phrase')
+    parser.add_argument('-i', '--initials', action='store_true', help='garder la première lettre des mots cachés')
+    parser.add_argument('--model', default='phonon:40m-fr', help='modèle vocal Ollama')
+    parser.add_argument('--voice', default='default', help='voix Phonon (ex. Coralie, Hélène, Lilou, Solène…)')
+    parser.add_argument('--rate', type=float, default=0.88, help='vitesse de lecture (0.5 à 1.5, défaut : 0.88)')
+    parser.add_argument('--url', default='http://127.0.0.1:11434', help='serveur Ollama')
+    parser.add_argument('--list', action='store_true', help='afficher les étapes vocales sans audio')
+    args = parser.parse_args(argv)
+
+    if args.step < 1 or args.level < 0 or not (0.5 <= args.rate <= 1.5):
+        parser.error('--step >= 1, --level >= 0 et --rate entre 0.5 et 1.5 requis')
+
+    audio = None
+    try:
+        text = load_text(args)
+        by_sentence = not args.lines
+        units = split_units(text, by_sentence=by_sentence)
+        if args.list:
+            steps = extract_voice_steps(units, args.level, method=args.method)
+            for idx, item in enumerate(steps, 1):
+                gap = f' [{item["answer"]}]' if item['answer'] else ' [fin]'
+                print(f'{idx}. {item["prompt"]}{gap}')
+            return 0
+        if not sys.stdout.isatty():
+            raise ValueError('L’interface nécessite un terminal ; utilisez --list pour voir les étapes.')
+        if not sys.stdin.isatty():
+            sys.stdin = open('/dev/tty', encoding='utf-8')
+            import os
+            os.dup2(sys.stdin.fileno(), 0)
+        audio = VoiceAudio(model=args.model, voice=args.voice, rate=args.rate, url=args.url)
+        curses.wrapper(
+            run,
+            text,
+            audio,
+            method=args.method,
+            level=args.level,
+            step=args.step,
+            by_sentence=by_sentence,
+            initials=args.initials,
+        )
+        return 0
+    except (OSError, ValueError, curses.error) as error:
+        print(f'mcv : {error}', file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if audio:
+            audio.close()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
