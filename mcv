@@ -39,16 +39,18 @@ build_random_orders = _base.build_random_orders
 max_level_for = _base.max_level_for
 render_units = _base.render_units
 is_french_verb = _base.is_french_verb
+detect_verbs_for_units = _base.detect_verbs_for_units
 load_text = _base.load_text
 
 
-def hidden_positions_for_unit(tokens, unit_idx, total_units, level, method, random_orders=None):
+def hidden_positions_for_unit(tokens, unit_idx, total_units, level, method, random_orders=None, verb_positions=None):
     """Retourne l'ensemble des indices de tokens masqués pour une unité."""
     if level <= 0:
         return set()
     word_positions = [i for i, (_, _, _, is_word) in enumerate(tokens) if is_word]
     if method == 'verbes':
-        verb_positions = [i for i in range(len(tokens)) if is_french_verb(tokens, i)]
+        if verb_positions is None:
+            verb_positions = [i for i in range(len(tokens)) if is_french_verb(tokens, i)]
         return set(verb_positions[:level])
     if method == 'lignes':
         return set(word_positions) if unit_idx >= max(0, total_units - level) else set()
@@ -64,11 +66,18 @@ def extract_voice_steps(units, level, method='fin', random_orders=None):
     """Découpe chaque phrase en étapes (passage_visible, mot_manquant_ou_groupe)."""
     if method == 'aleatoire' and random_orders is None:
         random_orders = build_random_orders(units)
+    verb_lists = detect_verbs_for_units(units) if method == 'verbes' else None
     steps = []
     for unit_idx, unit in enumerate(units):
         tokens = parse_unit_tokens(unit)
         hidden_set = hidden_positions_for_unit(
-            tokens, unit_idx, len(units), level, method, random_orders=random_orders
+            tokens,
+            unit_idx,
+            len(units),
+            level,
+            method,
+            random_orders=random_orders,
+            verb_positions=verb_lists[unit_idx] if verb_lists is not None else None,
         )
         prompt_parts = []
         answer_parts = []

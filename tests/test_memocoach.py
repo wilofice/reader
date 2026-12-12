@@ -69,6 +69,13 @@ class MemoCoachTests(unittest.TestCase):
         self.assertEqual(rendered, ['_______ ces deux phrases.', 'Si vous _______, _______ le passage.'])
         self.assertEqual((hidden, total), (3, 3))
 
+    def test_verbes_distinguishes_noun_vs_verb_homographs(self):
+        units = app.split_units('La porte est ouverte, je porte un livre.')
+        rendered, hidden, total = app.render_units(units, level=5, method='verbes')
+        self.assertTrue(rendered[0].startswith('La porte '))
+        self.assertIn('je _____ un livre.', rendered[0])
+        self.assertGreaterEqual(hidden, 2)
+
     def test_empty_text_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'vide'):
             app.split_units('   \n  ')

@@ -3,9 +3,11 @@
 
 import argparse
 import curses
+import json
 from pathlib import Path
 import random
 import re
+import subprocess
 import sys
 import textwrap
 
@@ -197,15 +199,49 @@ def build_random_orders(units, seed=42):
     return orders
 
 
+_VERB_CACHE = {}
+
+
+def detect_verbs_for_units(units):
+    """Détecte les indices de verbes par unité via spaCy (.venv-coach), sinon heuristique."""
+    key = tuple(units)
+    if key in _VERB_CACHE:
+        return _VERB_CACHE[key]
+    venv_python = Path(__file__).resolve().with_name('.venv-coach') / 'bin' / 'python'
+    nlp_script = Path(__file__).resolve().with_name('coach_nlp.py')
+    if venv_python.is_file() and nlp_script.is_file():
+        try:
+            proc = subprocess.run(
+                [str(venv_python), str(nlp_script)],
+                input=json.dumps({'units': list(units)}),
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                data = json.loads(proc.stdout)
+                raw = data.get('verb_indices')
+                if isinstance(raw, list) and len(raw) == len(units):
+                    result = [list(idxs) for idxs in raw]
+                    _VERB_CACHE[key] = result
+                    return result
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    result = [
+        [i for i in range(len(tokens)) if is_french_verb(tokens, i)]
+        for tokens in (parse_unit_tokens(u) for u in units)
+    ]
+    _VERB_CACHE[key] = result
+    return result
+
+
 def max_level_for(units, method):
     """Retourne le palier maximal pour une méthode donnée."""
     if method == 'lignes':
         return len(units)
     if method == 'verbes':
-        counts = [
-            sum(1 for i in range(len(tokens)) if is_french_verb(tokens, i))
-            for tokens in (parse_unit_tokens(u) for u in units)
-        ]
+        verb_lists = detect_verbs_for_units(units)
+        counts = [len(v) for v in verb_lists]
         return max(counts) if counts else 0
     counts = [sum(1 for _, _, _, is_word in parse_unit_tokens(u) if is_word) for u in units]
     return max(counts) if counts else 0
@@ -225,12 +261,13 @@ def render_units(units, level, method='fin', initials=False, peek=False, random_
 
     if method == 'aleatoire' and random_orders is None:
         random_orders = build_random_orders(units)
+    verb_lists = detect_verbs_for_units(units) if method == 'verbes' else None
 
     for unit_idx, unit in enumerate(units):
         tokens = parse_unit_tokens(unit)
         word_positions = [i for i, (_, _, _, is_word) in enumerate(tokens) if is_word]
         if method == 'verbes':
-            verb_positions = [i for i in range(len(tokens)) if is_french_verb(tokens, i)]
+            verb_positions = verb_lists[unit_idx]
             total_words += len(verb_positions)
             if peek or level <= 0:
                 hidden_set = set()
