@@ -157,7 +157,7 @@ def split_units(text, by_sentence=True):
         if not line:
             continue
         if by_sentence:
-            parts = re.split(r'(?<=[.!?…,;])\s+(?=[«"“\w])', line)
+            parts = re.split(r'(?<=[.!?…,;:])\s+', line)
             units.extend(part.strip() for part in parts if part.strip())
         else:
             units.append(line)

@@ -19,8 +19,8 @@ class MemoCoachTests(unittest.TestCase):
         self.assertEqual((hidden, total), (2, 5))
 
     def test_splits_on_commas_and_semicolons(self):
-        units = app.split_units('Un, deux ; trois et 3,5. Quatre !')
-        self.assertEqual(units, ['Un,', 'deux ;', 'trois et 3,5.', 'Quatre !'])
+        units = app.split_units('Un, deux ; trois : — suite et 3,5. Quatre !')
+        self.assertEqual(units, ['Un,', 'deux ;', 'trois :', '— suite et 3,5.', 'Quatre !'])
 
     def test_debut_and_initiales_mask_expected_words(self):
         units = app.split_units('Bonjour tout le monde')
