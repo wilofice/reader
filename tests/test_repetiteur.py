@@ -48,6 +48,9 @@ class RepetiteurTests(unittest.TestCase):
             app.run(screen, ['Premier.', 'Deuxième.'], audio)
         self.assertEqual([call.args[0] for call in audio.play.call_args_list], [0, 0, 0, 0, 1, 0])
         self.assertEqual(audio.poll.call_count, 6)
+        rendered_lines = [call.args[2] for call in screen.addnstr.call_args_list if len(call.args) >= 3]
+        self.assertTrue(any(line.startswith(' 50% Premier.') for line in rendered_lines))
+        self.assertTrue(any(line.startswith('100% Deuxième.') for line in rendered_lines))
 
     def test_empty_script_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'vide'):

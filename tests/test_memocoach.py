@@ -80,6 +80,10 @@ class MemoCoachTests(unittest.TestCase):
         self.assertEqual(rendered[1], 'je _____ un livre.')
         self.assertGreaterEqual(hidden, 2)
 
+    def test_wrap_rendered_units_adds_line_progress_percentage(self):
+        lines = app.wrap_rendered_units(['Première.', 'Deuxième.'], 80)
+        self.assertEqual(lines, [' 50% Première.', '', '100% Deuxième.'])
+
     def test_empty_text_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'vide'):
             app.split_units('   \n  ')

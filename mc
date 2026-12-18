@@ -301,13 +301,16 @@ def render_units(units, level, method='fin', initials=False, peek=False, random_
 
 
 def wrap_rendered_units(rendered_units, width):
-    """Découpe les unités rendues à la largeur du terminal, avec ligne vide entre unités."""
+    """Découpe les unités rendues à la largeur du terminal, avec pourcentage par ligne."""
     wrap_width = max(12, width)
     lines = []
+    total = len(rendered_units)
     for idx, unit in enumerate(rendered_units):
-        wrapped = textwrap.wrap(unit, wrap_width, break_long_words=False, break_on_hyphens=False)
-        lines.extend(wrapped or [''])
-        if idx < len(rendered_units) - 1:
+        line_pct = int(round((idx + 1) / total * 100)) if total else 0
+        prefix = f'{line_pct:3d}% '
+        wrapped = textwrap.wrap(prefix + unit, wrap_width, break_long_words=False, break_on_hyphens=False)
+        lines.extend(wrapped or [prefix])
+        if idx < total - 1:
             lines.append('')
     return lines
 
