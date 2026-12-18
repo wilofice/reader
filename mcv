@@ -353,7 +353,7 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
         for idx, rline in enumerate(rendered):
             line_pct = int(round((idx + 1) / len(rendered) * 100)) if rendered else 0
             cursor = '▶' if idx == current['unit_idx'] else ' '
-            prefix_marker = f'{cursor} {line_pct:3d}% '
+            prefix_marker = f'{cursor} {line_pct:3d} '
             wrapped = textwrap.wrap(prefix_marker + rline, max(12, width - 6), break_long_words=False)
             lines.extend(wrapped or [prefix_marker])
             if idx < len(rendered) - 1:

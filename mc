@@ -307,7 +307,7 @@ def wrap_rendered_units(rendered_units, width):
     total = len(rendered_units)
     for idx, unit in enumerate(rendered_units):
         line_pct = int(round((idx + 1) / total * 100)) if total else 0
-        prefix = f'{line_pct:3d}% '
+        prefix = f'{line_pct:3d} '
         wrapped = textwrap.wrap(prefix + unit, wrap_width, break_long_words=False, break_on_hyphens=False)
         lines.extend(wrapped or [prefix])
         if idx < total - 1:

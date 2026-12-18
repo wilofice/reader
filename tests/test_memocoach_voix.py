@@ -77,4 +77,4 @@ class MemoCoachVoixTests(unittest.TestCase):
         self.assertEqual(audio.rate, 0.83)
         self.assertEqual(audio.voice, 'Coralie')
         rendered_lines = [call.args[2] for call in screen.addnstr.call_args_list if len(call.args) >= 3]
-        self.assertTrue(any(line.startswith('▶ 100% ') for line in rendered_lines))
+        self.assertTrue(any(line.startswith('▶ 100 ') for line in rendered_lines))

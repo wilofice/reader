@@ -146,7 +146,7 @@ def run(screen, chunks, audio, text=None, sentences=1, max_words=13):
         pct = int(round((index + 1) / len(chunks) * 100)) if chunks else 0
         put(2, f'Passage {index + 1}/{len(chunks)} ({pct}%) · {max_words} mots max. · - réduire / + agrandir · {audio.model}')
         put(3, '█' * int((index + 1) / len(chunks) * max(1, min(60, width - 4))))
-        content = 'Texte masqué · v pour le revoir' if hidden else f'{pct:3d}% {chunks[index]}'
+        content = 'Texte masqué · v pour le revoir' if hidden else f'{pct:3d} {chunks[index]}'
         lines = textwrap.wrap(content, max(10, width - 6), replace_whitespace=True)
         for offset, line in enumerate(lines[:max(0, height - 11)]):
             put(6 + offset, line)
