@@ -21,10 +21,10 @@ class MemoCoachVoixTests(unittest.TestCase):
                                    app.curses.KEY_NPAGE, app.curses.KEY_PPAGE, ord('q')]
         audio = Mock(model='test', voice='default', rate=0.88, error='', status='Prêt')
         with patch.object(app.curses, 'curs_set'):
-            app.run(screen, 'Bonjour ici. Bonsoir là.', audio, level=0)
+            app.run(screen, 'Bonjour ici. Bonsoir là.', audio, level=1)
         self.assertEqual([call.args[0] for call in audio.speak.call_args_list],
-                         ['Bonjour ici.', 'Bonjour ici.', 'Bonjour ici.', 'Bonsoir là.',
-                          'Bonjour ici.', 'Bonsoir là.', 'Bonjour ici.'])
+                         ['Bonjour', 'Bonjour', 'ici', 'Bonsoir',
+                          'Bonjour', 'Bonsoir', 'Bonjour'])
 
     def test_raw_presenter_sequences_restore_polling(self):
         for sequence, expected in [('\x1b[A', app.curses.KEY_UP),
