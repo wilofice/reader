@@ -1,5 +1,12 @@
 # MemoCoach (`mc` et `mcv`) — mémoriser un texte par masquage progressif
 
+Dans la version vocale `mcv`, **↑/↓ réécoutent l’étape**, **←/→** passent à
+l’étape précédente/suivante. Les touches **Page précédente/Page suivante** des
+télécommandes de présentation font également précédent/suivant. Les flèches ne
+changent plus le palier : utilisez `+`/`-` pour cela et `j`/`k` pour faire défiler
+le texte. Espace, `r` et `b` restent disponibles. La fenêtre du terminal doit
+être active pour recevoir les touches de la télécommande.
+
 Deux outils indépendants à utiliser à côté de [rep](file:///Users/galahassa/dvs/reader/rep) (Répétiteur) :
 - **`mc`** : masquage progressif visuel dans le terminal.
 - **`mcv`** (MemoCoach V) : même exercice avec voix Ollama/Phonon qui lit jusqu’au mot manquant, bippe plus fort pour signaler votre tour, et peut dire le mot (`d`).

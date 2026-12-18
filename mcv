@@ -248,6 +248,32 @@ class VoiceAudio:
         self.temporary.cleanup()
 
 
+def read_voice_key(screen):
+    """Decode presenter CSI/SS3 sequences as well as curses key codes."""
+    key = screen.getch()
+    if key != 27:
+        return key
+    screen.timeout(50)
+    try:
+        prefix = screen.getch()
+        if prefix not in (ord('['), ord('O')):
+            return 27
+        sequence = ''
+        for _ in range(12):
+            part = screen.getch()
+            if part == -1:
+                break
+            sequence += chr(part)
+            if chr(part).isalpha() or part == ord('~'):
+                break
+        if sequence.endswith(('A', 'B', 'C', 'D')):
+            return {'A': curses.KEY_UP, 'B': curses.KEY_DOWN,
+                    'C': curses.KEY_RIGHT, 'D': curses.KEY_LEFT}[sequence[-1]]
+        return {'5~': curses.KEY_PPAGE, '6~': curses.KEY_NPAGE}.get(sequence, -1)
+    finally:
+        screen.timeout(100)
+
+
 def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, initials=False, seed=42):
     """Boucle interactive curses avec guidage vocal au mot manquant."""
     screen.keypad(True)
@@ -341,10 +367,11 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
             put(body_top + offset, lines[line_idx], attr)
 
         put(height - 4, audio.error or audio.status)
-        put(height - 2, 'Espace suivant · d dire mot · r réécouter · [/] vitesse · w voix · +/- palier · 1-6 mode · q quitter')
+        put(height - 3, '↑/↓ réécouter · ←/→ précédent/suivant · Page préc./suiv. télécommande · j/k défiler')
+        put(height - 2, 'Espace suivant · d dire mot · r réécouter · [/] vitesse · w voix · +/- palier · q quitter')
         screen.refresh()
 
-        key = screen.getch()
+        key = read_voice_key(screen)
         if key == -1:
             continue
         if peek:
@@ -354,13 +381,13 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
 
         if key in (ord('q'), ord('Q'), 27):
             return
-        if key in (ord(' '), ord('\n'), 10, 13, ord('n'), ord('N')):
+        if key in (curses.KEY_RIGHT, curses.KEY_NPAGE, ord(' '), ord('\n'), 10, 13, ord('n'), ord('N')):
             if step_idx < len(steps) - 1:
                 step_idx += 1
                 play_current(steps)
             else:
                 audio.status = 'Fin du texte ! r pour réécouter, 0 pour recommencer, q pour quitter.'
-        elif key in (ord('b'), ord('B')):
+        elif key in (curses.KEY_LEFT, curses.KEY_PPAGE, ord('b'), ord('B')):
             step_idx = max(0, step_idx - 1)
             play_current(steps)
         elif key in (ord('d'), ord('D')):
@@ -368,7 +395,7 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
                 audio.speak(current['answer'], cue_after=False, label='Mot manquant…')
             else:
                 audio.status = 'Aucun mot manquant sur cette étape.'
-        elif key in (ord('r'), ord('R')):
+        elif key in (curses.KEY_UP, curses.KEY_DOWN, ord('r'), ord('R')):
             play_current(steps)
         elif key in (ord('p'), ord('P')):
             audio.stop()
@@ -380,11 +407,11 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
         elif key in (ord('0'),):
             step_idx = 0
             play_current(steps)
-        elif key in (ord('+'), ord('='), curses.KEY_RIGHT):
+        elif key in (ord('+'), ord('=')):
             level = min(max_lvl, level + step)
             steps = rebuild_steps(reset_index=True)
             play_current(steps)
-        elif key in (ord('-'), ord('_'), curses.KEY_LEFT, curses.KEY_BACKSPACE, 127, 8):
+        elif key in (ord('-'), ord('_'), curses.KEY_BACKSPACE, 127, 8):
             level = max(0, level - step)
             steps = rebuild_steps(reset_index=True)
             play_current(steps)
@@ -408,9 +435,9 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
             current_idx = PHONON_FR_VOICES.index(audio.voice) if audio.voice in PHONON_FR_VOICES else -1
             audio.voice = PHONON_FR_VOICES[(current_idx + 1) % len(PHONON_FR_VOICES)]
             play_current(steps)
-        elif key == curses.KEY_DOWN:
+        elif key == ord('j'):
             scroll = min(max_scroll, scroll + 1)
-        elif key == curses.KEY_UP:
+        elif key == ord('k'):
             scroll = max(0, scroll - 1)
 
 

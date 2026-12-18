@@ -147,7 +147,7 @@ def is_french_verb(tokens, idx):
 
 
 def split_units(text, by_sentence=True):
-    """Découpe le texte en unités (phrases par défaut, ou lignes non vides)."""
+    """Découpe le texte en unités (phrases et clauses sur , ; par défaut, ou lignes non vides)."""
     cleaned = text.replace('\r\n', '\n').replace('\r', '\n').strip()
     if not cleaned:
         raise ValueError('Le texte est vide.')
@@ -157,7 +157,7 @@ def split_units(text, by_sentence=True):
         if not line:
             continue
         if by_sentence:
-            parts = re.split(r'(?<=[.!?…])\s+(?=[«"“\w])', line)
+            parts = re.split(r'(?<=[.!?…,;])\s+(?=[«"“\w])', line)
             units.extend(part.strip() for part in parts if part.strip())
         else:
             units.append(line)

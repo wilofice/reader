@@ -12,11 +12,15 @@ loader.exec_module(app)
 
 class MemoCoachTests(unittest.TestCase):
     def test_fin_hides_last_words_per_sentence_preserving_punctuation(self):
-        units = app.split_units('Bonjour, monde ! Deuxième ligne ici.')
-        self.assertEqual(units, ['Bonjour, monde !', 'Deuxième ligne ici.'])
+        units = app.split_units('Bonjour monde ! Deuxième ligne ici.')
+        self.assertEqual(units, ['Bonjour monde !', 'Deuxième ligne ici.'])
         rendered, hidden, total = app.render_units(units, level=1, method='fin')
-        self.assertEqual(rendered, ['Bonjour, _____ !', 'Deuxième ligne ___.'])
+        self.assertEqual(rendered, ['Bonjour _____ !', 'Deuxième ligne ___.'])
         self.assertEqual((hidden, total), (2, 5))
+
+    def test_splits_on_commas_and_semicolons(self):
+        units = app.split_units('Un, deux ; trois et 3,5. Quatre !')
+        self.assertEqual(units, ['Un,', 'deux ;', 'trois et 3,5.', 'Quatre !'])
 
     def test_debut_and_initiales_mask_expected_words(self):
         units = app.split_units('Bonjour tout le monde')
@@ -66,14 +70,14 @@ class MemoCoachTests(unittest.TestCase):
     def test_verbes_mode_hides_only_verbs(self):
         units = app.split_units('Écoutez ces deux phrases. Si vous hésitez, rejouez le passage.')
         rendered, hidden, total = app.render_units(units, level=2, method='verbes')
-        self.assertEqual(rendered, ['_______ ces deux phrases.', 'Si vous _______, _______ le passage.'])
+        self.assertEqual(rendered, ['_______ ces deux phrases.', 'Si vous _______,', '_______ le passage.'])
         self.assertEqual((hidden, total), (3, 3))
 
     def test_verbes_distinguishes_noun_vs_verb_homographs(self):
         units = app.split_units('La porte est ouverte, je porte un livre.')
         rendered, hidden, total = app.render_units(units, level=5, method='verbes')
         self.assertTrue(rendered[0].startswith('La porte '))
-        self.assertIn('je _____ un livre.', rendered[0])
+        self.assertEqual(rendered[1], 'je _____ un livre.')
         self.assertGreaterEqual(hidden, 2)
 
     def test_empty_text_is_rejected(self):
