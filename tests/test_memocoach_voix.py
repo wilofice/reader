@@ -62,6 +62,7 @@ class MemoCoachVoixTests(unittest.TestCase):
         screen.getmaxyx.return_value = (24, 100)
         screen.getch.side_effect = [
             ord('d'),  # dire le mot manquant
+            ord('b'),  # dire le mot manquant (raccourci b)
             ord('['),  # ralentir
             ord('w'),  # changer de voix
             ord(' '),  # étape suivante
@@ -72,6 +73,8 @@ class MemoCoachVoixTests(unittest.TestCase):
         with patch.object(app.curses, 'curs_set'):
             app.run(screen, 'Je vous montre comment préparer.', audio, method='verbes', level=2)
         spoken = [call.args[0] for call in audio.speak.call_args_list]
-        self.assertEqual(spoken, ['Je vous', 'montre', 'Je vous', 'Je vous', 'comment', 'comment'])
+        self.assertEqual(spoken, ['Je vous', 'montre', 'montre', 'Je vous', 'Je vous', 'comment', 'comment'])
         self.assertEqual(audio.rate, 0.83)
         self.assertEqual(audio.voice, 'Coralie')
+        rendered_lines = [call.args[2] for call in screen.addnstr.call_args_list if len(call.args) >= 3]
+        self.assertTrue(any(line.startswith('▶ 100% ') for line in rendered_lines))

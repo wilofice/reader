@@ -351,7 +351,9 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
         body_height = max(1, height - 9)
         lines = []
         for idx, rline in enumerate(rendered):
-            prefix_marker = '▶ ' if idx == current['unit_idx'] else '  '
+            line_pct = int(round((idx + 1) / len(rendered) * 100)) if rendered else 0
+            cursor = '▶' if idx == current['unit_idx'] else ' '
+            prefix_marker = f'{cursor} {line_pct:3d}% '
             wrapped = textwrap.wrap(prefix_marker + rline, max(12, width - 6), break_long_words=False)
             lines.extend(wrapped or [prefix_marker])
             if idx < len(rendered) - 1:
@@ -367,8 +369,8 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
             put(body_top + offset, lines[line_idx], attr)
 
         put(height - 4, audio.error or audio.status)
-        put(height - 3, '↑/↓ réécouter · ←/→ précédent/suivant · Page préc./suiv. télécommande · j/k défiler')
-        put(height - 2, 'Espace suivant · d dire mot · r réécouter · [/] vitesse · w voix · +/- palier · q quitter')
+        put(height - 3, '↑/↓/r réécouter · ←/→ précédent/suivant · Page préc./suiv. télécommande · j/k défiler')
+        put(height - 2, 'Espace suivant · b/d dire mot · [/] vitesse · w voix · +/- palier · q quitter')
         screen.refresh()
 
         key = read_voice_key(screen)
@@ -387,10 +389,10 @@ def run(screen, text, audio, method='fin', level=1, step=1, by_sentence=True, in
                 play_current(steps)
             else:
                 audio.status = 'Fin du texte ! r pour réécouter, 0 pour recommencer, q pour quitter.'
-        elif key in (curses.KEY_LEFT, curses.KEY_PPAGE, ord('b'), ord('B')):
+        elif key in (curses.KEY_LEFT, curses.KEY_PPAGE):
             step_idx = max(0, step_idx - 1)
             play_current(steps)
-        elif key in (ord('d'), ord('D')):
+        elif key in (ord('b'), ord('B'), ord('d'), ord('D')):
             if current['answer']:
                 audio.speak(current['answer'], cue_after=False, label='Mot manquant…')
             else:
